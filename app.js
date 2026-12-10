@@ -3,7 +3,7 @@
  * Blue Archive Gacha Analytics System
  */
 
-const APP_VERSION = 'v1.0.5';
+const APP_VERSION = 'v1.0.6';
 
 // Security & Storage Helpers
 function escapeHtml(str) {

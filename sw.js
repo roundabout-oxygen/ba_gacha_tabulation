@@ -1,9 +1,9 @@
 /**
- * Gacha Tabulation (v1.0.5) - Service Worker
+ * Gacha Tabulation (v1.0.6) - Service Worker
  * Provides offline caching, network-first fallback, and PWA capabilities.
  */
 
-const CACHE_NAME = 'gacha-tabulation-v1.0.5';
+const CACHE_NAME = 'gacha-tabulation-v1.0.6';
 
 const PRECACHE_ASSETS = [
   './',
