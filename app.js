@@ -3,15 +3,50 @@
  * Blue Archive Gacha Analytics System
  */
 
-const APP_VERSION = 'v1.0.2';
+const APP_VERSION = 'v1.0.3';
+
+// Security & Storage Helpers
+function escapeHtml(str) {
+  if (str === null || str === undefined) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function sanitizeUrl(url) {
+  if (!url || typeof url !== 'string') return '';
+  const trimmed = url.trim();
+  if (/^(https?:\/\/|\.\/|data:image\/)/i.test(trimmed)) {
+    return trimmed;
+  }
+  return '';
+}
+
+function safeStorageSet(key, value) {
+  try {
+    localStorage.setItem(key, value);
+    return true;
+  } catch (e) {
+    console.warn(`localStorage write failed (${key}):`, e);
+    return false;
+  }
+}
 
 document.addEventListener('DOMContentLoaded', () => {
   // State management
   let gachaData = [];
-  let isGasMode = false;
   let rateChart = null;
-  let breakdownChart = null;
   let studentIcons = {};
+  let iconIndex = {
+    exactCleanMap: new Map(),
+    noFileVerMap: new Map(),
+    baseNameMap: new Map(),
+    filenameMap: new Map(),
+    filenameNoBracesMap: new Map()
+  };
   const avatarImgCache = {};
 
   // History table filtering and sorting state
@@ -61,9 +96,13 @@ document.addEventListener('DOMContentLoaded', () => {
           activeContent.classList.add('active');
         }
 
-        // Re-render charts when switching to dashboard to fix canvas sizing issues
+        // Resize chart when switching back to dashboard, or create if not yet initialized
         if (tabName === 'dashboard') {
-          updateCharts();
+          if (rateChart) {
+            rateChart.resize();
+          } else {
+            updateCharts();
+          }
         }
       });
     });
@@ -103,7 +142,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (parsedRows && parsedRows.length > 0) {
         processRawRows(parsedRows);
         // Save to local storage
-        localStorage.setItem('schale_gacha_data', JSON.stringify(parsedRows));
+        safeStorageSet('schale_gacha_data', JSON.stringify(parsedRows));
         
         // Show status
         const statusDiv = document.getElementById('pasteStatus');
@@ -127,7 +166,9 @@ document.addEventListener('DOMContentLoaded', () => {
   // Helper to parse Hex and RGB styles to categorize background colors
   function detectColor(colorStr) {
     if (!colorStr) return 'regular';
-    colorStr = colorStr.toLowerCase();
+    colorStr = colorStr.toLowerCase().trim();
+    if (colorStr === 'pickup') return 'pickup';
+    if (colorStr === 'new') return 'new';
     
     // Match common Google Sheets yellow highlights
     if (
@@ -292,36 +333,197 @@ document.addEventListener('DOMContentLoaded', () => {
     return parsedRows;
   }
 
-  // Helper to parse date strings (like yyyy-MM-dd, MM/dd, M/d, M月d日, etc.) to timestamps
-  function parseDateToTimestamp(dateStr) {
-    if (!dateStr) return 0;
-    dateStr = String(dateStr).trim();
-    
-    // 1. Try yyyy-MM-dd or yyyy/MM/dd
-    let match = dateStr.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  // Parse date string components (supporting yyyy-MM-dd, MM/dd, M/d, M月d日, etc.)
+  function parseDateParts(dateStr) {
+    if (!dateStr) return null;
+    const str = String(dateStr).trim();
+
+    // 1. yyyy-MM-dd or yyyy/MM/dd
+    let match = str.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
     if (match) {
-      return new Date(parseInt(match[1]), parseInt(match[2]) - 1, parseInt(match[3])).getTime();
+      return {
+        year: parseInt(match[1], 10),
+        month: parseInt(match[2], 10),
+        day: parseInt(match[3], 10),
+        hasYear: true
+      };
     }
-    
-    // 2. Try MM-dd or MM/dd or M-d or M/d (default year 2026)
-    match = dateStr.match(/^(\d{1,2})[-/](\d{1,2})/);
+
+    // 2. MM-dd or MM/dd or M-d or M/d
+    match = str.match(/^(\d{1,2})[-/](\d{1,2})/);
     if (match) {
-      return new Date(2026, parseInt(match[1]) - 1, parseInt(match[2])).getTime();
+      return {
+        year: null,
+        month: parseInt(match[1], 10),
+        day: parseInt(match[2], 10),
+        hasYear: false
+      };
     }
-    
-    // 3. Try Japanese formats like 2026年1月28日 or 1月28日
-    match = dateStr.match(/^(\d{4})年(\d{1,2})月(\d{1,2})日/);
+
+    // 3. Japanese formats: 2026年1月28日 or 1月28日
+    match = str.match(/^(\d{4})年(\d{1,2})月(\d{1,2})日/);
     if (match) {
-      return new Date(parseInt(match[1]), parseInt(match[2]) - 1, parseInt(match[3])).getTime();
+      return {
+        year: parseInt(match[1], 10),
+        month: parseInt(match[2], 10),
+        day: parseInt(match[3], 10),
+        hasYear: true
+      };
     }
-    match = dateStr.match(/^(\d{1,2})月(\d{1,2})日/);
+    match = str.match(/^(\d{1,2})月(\d{1,2})日/);
     if (match) {
-      return new Date(2026, parseInt(match[1]) - 1, parseInt(match[2])).getTime();
+      return {
+        year: null,
+        month: parseInt(match[1], 10),
+        day: parseInt(match[2], 10),
+        hasYear: false
+      };
     }
-    
+
     // 4. Fallback to standard Date.parse
-    const ts = Date.parse(dateStr);
-    return isNaN(ts) ? 0 : ts;
+    const ts = Date.parse(str);
+    if (!isNaN(ts)) {
+      const d = new Date(ts);
+      return {
+        year: d.getFullYear(),
+        month: d.getMonth() + 1,
+        day: d.getDate(),
+        hasYear: /\d{4}/.test(str),
+        fallbackTs: ts
+      };
+    }
+    return null;
+  }
+
+  // Helper to parse date strings to timestamps (year-wrapping aware via defaultYear)
+  function parseDateToTimestamp(dateStr, defaultYear = new Date().getFullYear()) {
+    const parts = parseDateParts(dateStr);
+    if (!parts) return 0;
+    if (parts.fallbackTs !== undefined) return parts.fallbackTs;
+    const year = parts.year !== null ? parts.year : defaultYear;
+    return new Date(year, parts.month - 1, parts.day).getTime();
+  }
+
+  // Resolve timestamps across rows so year-less dates (e.g. 12/25 -> 1/20) handle year transitions accurately
+  function resolveRowTimestamps(mapped) {
+    const partsList = mapped.map(r => parseDateParts(r.date));
+
+    // Determine whether input order is newest-to-oldest (reversed)
+    let isReversed = false;
+    const explicitRows = mapped
+      .map((r, idx) => ({ r, parts: partsList[idx] }))
+      .filter(item => item.parts && item.parts.hasYear);
+
+    if (explicitRows.length >= 2) {
+      const firstTs = parseDateToTimestamp(explicitRows[0].r.date);
+      const lastTs = parseDateToTimestamp(explicitRows[explicitRows.length - 1].r.date);
+      if (firstTs > lastTs) {
+        isReversed = true;
+      } else if (firstTs === lastTs) {
+        const firstWithPulls = mapped.find(r => r.cumulativePulls > 0);
+        const lastWithPulls = [...mapped].reverse().find(r => r.cumulativePulls > 0);
+        if (firstWithPulls && lastWithPulls && firstWithPulls !== lastWithPulls && firstWithPulls.cumulativePulls > lastWithPulls.cumulativePulls) {
+          isReversed = true;
+        }
+      }
+    } else {
+      const firstWithPulls = mapped.find(r => r.cumulativePulls > 0);
+      const lastWithPulls = [...mapped].reverse().find(r => r.cumulativePulls > 0);
+      if (firstWithPulls && lastWithPulls && firstWithPulls !== lastWithPulls && firstWithPulls.cumulativePulls > lastWithPulls.cumulativePulls) {
+        isReversed = true;
+      } else {
+        const dated = partsList.filter(Boolean);
+        if (dated.length >= 2) {
+          const f = dated[0];
+          const l = dated[dated.length - 1];
+          const diffMonth = f.month - l.month;
+          // If diffMonth is small positive (e.g. 11 vs 3), likely reversed; if >= 6 (e.g. 12 vs 1), likely chronological year-wrap
+          if ((diffMonth > 0 && diffMonth < 6) || (diffMonth === 0 && f.day > l.day)) {
+            isReversed = true;
+          }
+        }
+      }
+    }
+
+    // Walk chronologically (oldest -> newest) to assign years
+    const chronoIndices = mapped.map((_, i) => i);
+    if (isReversed) chronoIndices.reverse();
+
+    const firstExplicitPos = chronoIndices.findIndex(idx => partsList[idx] && partsList[idx].hasYear);
+    const defaultYear = new Date().getFullYear();
+
+    if (firstExplicitPos !== -1) {
+      // Resolve rows before the first explicit-year row backwards
+      let anchorYear = partsList[chronoIndices[firstExplicitPos]].year;
+      let nextMonth = partsList[chronoIndices[firstExplicitPos]].month;
+      for (let pos = firstExplicitPos - 1; pos >= 0; pos--) {
+        const idx = chronoIndices[pos];
+        const parts = partsList[idx];
+        if (!parts) {
+          mapped[idx].dateTimestamp = 0;
+          continue;
+        }
+        if (parts.month > nextMonth && (parts.month - nextMonth) >= 6) {
+          anchorYear--;
+        }
+        mapped[idx].dateTimestamp = new Date(anchorYear, parts.month - 1, parts.day).getTime();
+        nextMonth = parts.month;
+      }
+
+      // Resolve rows from the first explicit-year row forwards
+      let currentYear = partsList[chronoIndices[firstExplicitPos]].year;
+      let prevMonth = partsList[chronoIndices[firstExplicitPos]].month;
+      for (let pos = firstExplicitPos; pos < chronoIndices.length; pos++) {
+        const idx = chronoIndices[pos];
+        const parts = partsList[idx];
+        if (!parts) {
+          mapped[idx].dateTimestamp = 0;
+          continue;
+        }
+        if (parts.hasYear) {
+          currentYear = parts.year;
+          mapped[idx].dateTimestamp = parts.fallbackTs !== undefined
+            ? parts.fallbackTs
+            : new Date(currentYear, parts.month - 1, parts.day).getTime();
+        } else {
+          if (parts.month < prevMonth && (prevMonth - parts.month) >= 6) {
+            currentYear++;
+          }
+          mapped[idx].dateTimestamp = new Date(currentYear, parts.month - 1, parts.day).getTime();
+        }
+        prevMonth = parts.month;
+      }
+    } else {
+      // No explicit years: estimate backward from current year at the newest end, or forward from base year
+      // Count year wraps first so the newest session lands in defaultYear (or current year)
+      let wraps = 0;
+      let prevMonth = null;
+      for (const idx of chronoIndices) {
+        const parts = partsList[idx];
+        if (!parts) continue;
+        if (prevMonth !== null && parts.month < prevMonth && (prevMonth - parts.month) >= 6) {
+          wraps++;
+        }
+        prevMonth = parts.month;
+      }
+
+      let currentYear = defaultYear - wraps;
+      prevMonth = null;
+      for (const idx of chronoIndices) {
+        const parts = partsList[idx];
+        if (!parts) {
+          mapped[idx].dateTimestamp = 0;
+          continue;
+        }
+        if (prevMonth !== null && parts.month < prevMonth && (prevMonth - parts.month) >= 6) {
+          currentYear++;
+        }
+        mapped[idx].dateTimestamp = new Date(currentYear, parts.month - 1, parts.day).getTime();
+        prevMonth = parts.month;
+      }
+    }
+
+    return isReversed;
   }
 
   // Process normalized raw rows (value array + background color string array)
@@ -360,7 +562,7 @@ document.addEventListener('DOMContentLoaded', () => {
         originalIndex: index,
         cumulativePulls,
         date,
-        dateTimestamp: parseDateToTimestamp(date),
+        dateTimestamp: 0,
         pullsCount,
         threeStarCount,
         pickupCount,
@@ -379,32 +581,7 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    // Detect if the sheet rows are newest-to-oldest (reversed) or oldest-to-newest
-    let isReversed = false;
-    const rowsWithDates = mapped.filter(r => r.dateTimestamp > 0);
-    if (rowsWithDates.length >= 2) {
-      const firstWithDate = rowsWithDates[0];
-      const lastWithDate = rowsWithDates[rowsWithDates.length - 1];
-      if (firstWithDate.dateTimestamp > lastWithDate.dateTimestamp) {
-        isReversed = true;
-      } else if (firstWithDate.dateTimestamp === lastWithDate.dateTimestamp) {
-        const firstWithPulls = mapped.find(r => r.cumulativePulls > 0);
-        const lastWithPulls = [...mapped].reverse().find(r => r.cumulativePulls > 0);
-        if (firstWithPulls && lastWithPulls && firstWithPulls !== lastWithPulls) {
-          if (firstWithPulls.cumulativePulls > lastWithPulls.cumulativePulls) {
-            isReversed = true;
-          }
-        }
-      }
-    } else {
-      const firstWithPulls = mapped.find(r => r.cumulativePulls > 0);
-      const lastWithPulls = [...mapped].reverse().find(r => r.cumulativePulls > 0);
-      if (firstWithPulls && lastWithPulls && firstWithPulls !== lastWithPulls) {
-        if (firstWithPulls.cumulativePulls > lastWithPulls.cumulativePulls) {
-          isReversed = true;
-        }
-      }
-    }
+    const isReversed = resolveRowTimestamps(mapped);
 
     // Sort strictly chronologically (oldest first)
     mapped.sort((a, b) => {
@@ -428,27 +605,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Run aggregations and redraw
     aggregateAndDisplay();
-  }
-
-  // Native GAS loading
-  function loadGasData() {
-    document.getElementById('connectionStatus').textContent = 'GASからデータを同期中...';
-    
-    google.script.run
-      .withSuccessHandler((data) => {
-        document.getElementById('connectionStatus').textContent = 'GASネイティブ接続中';
-        if (data && data.length > 0) {
-          processRawRows(data);
-        } else {
-          alert('スプレッドシートにデータが見つかりませんでした。2行目以降にデータが入っているかご確認ください。');
-        }
-      })
-      .withFailureHandler((err) => {
-        document.getElementById('connectionStatus').textContent = 'GAS同期エラー';
-        console.error(err);
-        alert('データの取得に失敗しました: ' + err.message);
-      })
-      .getGachaData();
   }
 
   // Standalone LocalStorage loading
@@ -488,7 +644,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const studentDrawCounts = {};
 
     gachaData.forEach(row => {
-      totalPulls += row.pullsCount;
+      // Exclude 100% spark exchange rows from actual pull counts & pyroxene spend
+      if (row.baseRate !== 100) {
+        totalPulls += row.pullsCount;
+      }
       total3Star += row.threeStarCount;
       totalPickup += row.pickupCount;
       totalNew += row.newCount;
@@ -566,6 +725,7 @@ document.addEventListener('DOMContentLoaded', () => {
         studentSummaryList.push({
           name,
           date: row.date,
+          dateTimestamp: row.dateTimestamp,
           type, // 'pickup' / 'new' / 'regular'
           baseRate: row.baseRate,
           cumulativePulls: row.cumulativePulls,
@@ -578,13 +738,19 @@ document.addEventListener('DOMContentLoaded', () => {
       maxStreakWithout3Star = currentStreakWithout3Star;
     }
 
-    // Expected value calculation based on variable base rates:
+    // Expected value & Binomial z-score calculation (target normal/anniversary banners, excluding 50%/100% guarantees)
     let expectedThreeStars = 0;
+    let actualLuckStars = 0;
+    let luckVariance = 0;
+    let luckTargetPulls = 0;
     gachaData.forEach(row => {
-      // 100th guaranteed pulls have 100% 3-star rate. 
-      // If we know a row has guarantee, we should adjust the probability math.
-      // But typically, base rate * pull count covers the regular pulls.
-      expectedThreeStars += (row.pullsCount * (row.baseRate / 100));
+      if (row.baseRate > 0 && row.baseRate < 50 && row.pullsCount > 0) {
+        const p = row.baseRate / 100;
+        expectedThreeStars += row.pullsCount * p;
+        actualLuckStars += row.threeStarCount;
+        luckVariance += row.pullsCount * p * (1 - p);
+        luckTargetPulls += row.pullsCount;
+      }
     });
 
     // 1. Update Metrics Cards
@@ -638,15 +804,15 @@ document.addEventListener('DOMContentLoaded', () => {
     // 1. Expected Value Difference (Luck Diff)
     const luckDiffEl = document.getElementById('statLuckDiff');
     const luckDiffDetailsEl = document.getElementById('statLuckDiffDetails');
-    const rawLuckDiff = total3Star - expectedThreeStars;
+    const rawLuckDiff = actualLuckStars - expectedThreeStars;
     if (rawLuckDiff > 0) {
       luckDiffEl.textContent = `+${rawLuckDiff.toFixed(1)} 人`;
       luckDiffEl.style.color = 'var(--success)';
-      luckDiffDetailsEl.textContent = '期待値より多く引けています (上振れ)';
+      luckDiffDetailsEl.textContent = '期待値より多く引けています (上振れ・3%/6%枠)';
     } else if (rawLuckDiff < 0) {
       luckDiffEl.textContent = `${rawLuckDiff.toFixed(1)} 人`;
       luckDiffEl.style.color = 'var(--secondary)';
-      luckDiffDetailsEl.textContent = '期待値より獲得が少ないです (下振れ)';
+      luckDiffDetailsEl.textContent = '期待値より獲得が少ないです (下振れ・3%/6%枠)';
     } else {
       luckDiffEl.textContent = '±0.0 人';
       luckDiffEl.style.color = 'var(--text-muted)';
@@ -665,35 +831,38 @@ document.addEventListener('DOMContentLoaded', () => {
     const statCeilingComparisonDetailsEl = document.getElementById('statCeilingComparisonDetails');
 
     const totalCeilingPulls = ceilingSparksCount * 200;
-    const ceilingRatio = totalPulls > 0 ? (totalCeilingPulls / totalPulls) * 100 : 0;
+    const ceilingRatio = totalPulls > 0 ? Math.min(100, (totalCeilingPulls / totalPulls) * 100) : 0;
     const selfDrawnStars = total3Star - ceilingSparksCount;
 
     statCeilingComparisonEl.innerHTML = `${ceilingSparksCount} <span style="font-size:12px; color:var(--text-muted);">回 (${ceilingRatio.toFixed(1)}%)</span>`;
     statCeilingComparisonDetailsEl.textContent = `天井交換: ${ceilingSparksCount}人 / 自力排出: ${selfDrawnStars}人`;
 
-
-
-    // Expected indicator color coding
-    const luckDiff = total3Star - expectedThreeStars;
+    // Binomial normal approximation z-score evaluation
+    const zScore = luckVariance > 0 ? rawLuckDiff / Math.sqrt(luckVariance) : 0;
     let luckIcon = '⚖️';
     let luckClass = 'warning';
     let luckLabel = '平均的 (確率通り)';
-    
-    if (totalPulls > 0) {
-      const deviation = expectedThreeStars > 0 ? luckDiff / expectedThreeStars : 0;
-      if (deviation >= 0.3) {
+
+    if (luckTargetPulls > 0) {
+      if (zScore >= 1.5) {
         luckIcon = '✨'; luckClass = 'success'; luckLabel = '大勝利級の神引き！';
-      } else if (deviation >= 0.1) {
+      } else if (zScore >= 0.7) {
         luckIcon = '📈'; luckClass = 'success'; luckLabel = '勝ち組 (豪運)';
-      } else if (deviation <= -0.3) {
+      } else if (zScore <= -1.5) {
         luckIcon = '💀'; luckClass = 'danger'; luckLabel = '大爆死 (超不運)';
-      } else if (deviation <= -0.1) {
+      } else if (zScore <= -0.7) {
         luckIcon = '📉'; luckClass = 'danger'; luckLabel = '下振れ (やや不運)';
       }
     }
 
     document.getElementById('statLuckEvaluation').textContent = `${luckIcon} ${luckLabel}`;
     document.getElementById('statLuckEvaluation').style.color = luckClass === 'success' ? 'var(--success)' : luckClass === 'danger' ? 'var(--secondary)' : 'var(--warning)';
+    const luckDetailsEl = document.getElementById('statLuckDetails');
+    if (luckDetailsEl) {
+      luckDetailsEl.textContent = luckTargetPulls > 0
+        ? `二項分布zスコア: ${zScore >= 0 ? '+' : ''}${zScore.toFixed(2)}σ（3%・6%枠対象）`
+        : '二項分布確率計算に基づく';
+    }
 
     // 3. Render Table
     renderHistoryTable(gachaData);
@@ -769,8 +938,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
       // Handle date type comparison
       if (currentSortKey === 'date') {
-        valA = parseDateToTimestamp(a.date);
-        valB = parseDateToTimestamp(b.date);
+        valA = a.dateTimestamp || parseDateToTimestamp(a.date);
+        valB = b.dateTimestamp || parseDateToTimestamp(b.date);
       }
 
       // Handle undefined/nulls safely
@@ -786,8 +955,8 @@ document.addEventListener('DOMContentLoaded', () => {
           ? a.cumulativePulls - b.cumulativePulls 
           : b.cumulativePulls - a.cumulativePulls;
       } else {
-        const dateA = parseDateToTimestamp(a.date);
-        const dateB = parseDateToTimestamp(b.date);
+        const dateA = a.dateTimestamp || parseDateToTimestamp(a.date);
+        const dateB = b.dateTimestamp || parseDateToTimestamp(b.date);
         if (dateA !== dateB) return dateB - dateA;
         return b.cumulativePulls - a.cumulativePulls;
       }
@@ -799,15 +968,16 @@ document.addEventListener('DOMContentLoaded', () => {
       row.studentNames.forEach((name, idx) => {
         const type = row.studentBgs[idx] || 'regular';
         const cssClass = type === 'pickup' ? 'pickup' : type === 'new' ? 'new' : 'regular';
-        const avatarUrl = getStudentIcon(name) || '';
-        const imgHtml = avatarUrl ? `<img src="${avatarUrl}" class="table-student-avatar" alt="${name}">` : '';
-        studentsHtml += `<span class="student-tag ${cssClass}">${imgHtml}${name}</span>`;
+        const safeName = escapeHtml(name);
+        const safeAvatarUrl = sanitizeUrl(getStudentIcon(name));
+        const imgHtml = safeAvatarUrl ? `<img src="${escapeHtml(safeAvatarUrl)}" class="table-student-avatar" alt="${safeName}">` : '';
+        studentsHtml += `<span class="student-tag ${cssClass}">${imgHtml}${safeName}</span>`;
       });
 
       let guaranteeBadge = '-';
       if (row.guaranteeInfo !== '') {
         const isWin = /○|1|成功|勝|win|pickup/i.test(row.guaranteeInfo);
-        guaranteeBadge = `<span class="badge ${isWin ? 'success' : 'danger'}">${row.guaranteeInfo}</span>`;
+        guaranteeBadge = `<span class="badge ${isWin ? 'success' : 'danger'}">${escapeHtml(row.guaranteeInfo)}</span>`;
       } else if (row.baseRate === 50) {
         const hasColorPickup = row.studentBgs && row.studentBgs.some(bg => bg === 'pickup');
         const isWin = row.pickupCount > 0 || hasColorPickup;
@@ -816,15 +986,15 @@ document.addEventListener('DOMContentLoaded', () => {
 
       html += `
         <tr>
-          <td>${row.cumulativePulls}</td>
-          <td>${row.date}</td>
-          <td>${row.pullsCount}</td>
-          <td>${row.threeStarCount}</td>
-          <td>${row.pickupCount}</td>
-          <td>${row.newCount}</td>
-          <td>${row.ownedCount}</td>
+          <td>${escapeHtml(row.cumulativePulls)}</td>
+          <td>${escapeHtml(row.date)}</td>
+          <td>${escapeHtml(row.pullsCount)}</td>
+          <td>${escapeHtml(row.threeStarCount)}</td>
+          <td>${escapeHtml(row.pickupCount)}</td>
+          <td>${escapeHtml(row.newCount)}</td>
+          <td>${escapeHtml(row.ownedCount)}</td>
           <td>${studentsHtml || '-'}</td>
-          <td>${row.baseRate}%</td>
+          <td>${escapeHtml(row.baseRate)}%</td>
           <td>${guaranteeBadge}</td>
         </tr>
       `;
@@ -871,8 +1041,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const countDiff = (studentCountMap[b.name] || 0) - (studentCountMap[a.name] || 0);
         if (countDiff !== 0) return countDiff;
       } else if (sortKey === 'oldest') {
-        const tA = parseDateToTimestamp(a.date);
-        const tB = parseDateToTimestamp(b.date);
+        const tA = a.dateTimestamp || parseDateToTimestamp(a.date);
+        const tB = b.dateTimestamp || parseDateToTimestamp(b.date);
         if (tA !== tB) return tA - tB;
         if ((a.cumulativePulls || 0) !== (b.cumulativePulls || 0)) {
           return (a.cumulativePulls || 0) - (b.cumulativePulls || 0);
@@ -881,8 +1051,8 @@ document.addEventListener('DOMContentLoaded', () => {
       }
 
       // Default: 'recent' (newest first)
-      const tA = parseDateToTimestamp(a.date);
-      const tB = parseDateToTimestamp(b.date);
+      const tA = a.dateTimestamp || parseDateToTimestamp(a.date);
+      const tB = b.dateTimestamp || parseDateToTimestamp(b.date);
       if (tA !== tB) return tB - tA;
       if ((a.cumulativePulls || 0) !== (b.cumulativePulls || 0)) {
         return (b.cumulativePulls || 0) - (a.cumulativePulls || 0);
@@ -923,21 +1093,24 @@ document.addEventListener('DOMContentLoaded', () => {
         typeLabel = '新規獲得';
       }
  
-      const avatarUrl = getStudentIcon(student.name) || '';
-      const avatarHtml = avatarUrl 
-        ? `<img src="${avatarUrl}" class="student-avatar" alt="${student.name}" style="margin: 0;">` 
-        : `<div class="student-avatar" style="display:flex;align-items:center;justify-content:center;font-weight:bold;color:var(--text-muted);font-size:18px;margin: 0;">${student.name.charAt(0)}</div>`;
- 
-      const bgBlurHtml = avatarUrl 
-        ? `<div class="student-card-bg" style="background-image: url('${avatarUrl}');"></div>` 
+      const safeName = escapeHtml(student.name);
+      const safeDate = escapeHtml(student.date || '');
+      const safeAvatarUrl = sanitizeUrl(getStudentIcon(student.name));
+      const avatarHtml = safeAvatarUrl
+        ? `<img src="${escapeHtml(safeAvatarUrl)}" class="student-avatar" alt="${safeName}" style="margin: 0;">`
+        : `<div class="student-avatar" style="display:flex;align-items:center;justify-content:center;font-weight:bold;color:var(--text-muted);font-size:18px;margin: 0;">${escapeHtml(student.name.charAt(0))}</div>`;
+
+      const safeCssBgUrl = safeAvatarUrl ? encodeURI(safeAvatarUrl).replace(/'/g, '%27').replace(/"/g, '%22') : '';
+      const bgBlurHtml = safeCssBgUrl
+        ? `<div class="student-card-bg" style="background-image: url('${safeCssBgUrl}');"></div>`
         : '';
- 
+
       // Create "X回目" badge for duplicates (2nd pull or later)
       let drawBadgeHtml = '';
       if (student.drawNumber > 1) {
-        drawBadgeHtml = `<span class="draw-count-badge">${student.drawNumber}回目</span>`;
+        drawBadgeHtml = `<span class="draw-count-badge">${escapeHtml(student.drawNumber)}回目</span>`;
       }
- 
+
       let statusClass = 'status-other';
       if (student.baseRate === 100) {
         statusClass = 'status-100';
@@ -957,9 +1130,9 @@ document.addEventListener('DOMContentLoaded', () => {
               ${avatarHtml}
               ${drawBadgeHtml}
             </div>
-            <div class="student-card-name" title="${student.name}">${student.name}</div>
-            <div class="student-card-type">${typeLabel}</div>
-            <div class="student-card-date">${student.date || ''}</div>
+            <div class="student-card-name" title="${safeName}">${safeName}</div>
+            <div class="student-card-type">${escapeHtml(typeLabel)}</div>
+            <div class="student-card-date">${safeDate}</div>
           </div>
         </div>
       `;
@@ -1522,13 +1695,21 @@ document.addEventListener('DOMContentLoaded', () => {
                   }
 
                   if (isDrawAvatar) {
-                    const avatarUrl = getStudentIcon(name);
+                    const avatarUrl = sanitizeUrl(getStudentIcon(name));
                     if (avatarUrl) {
                       let img = avatarImgCache[avatarUrl];
                       if (!img) {
                         img = new Image();
                         img.onload = () => {
-                          chart.draw();
+                          if (rateChart === chart && !chart._drawScheduled) {
+                            chart._drawScheduled = true;
+                            requestAnimationFrame(() => {
+                              chart._drawScheduled = false;
+                              if (rateChart === chart) {
+                                chart.draw();
+                              }
+                            });
+                          }
                         };
                         img.src = avatarUrl;
                         avatarImgCache[avatarUrl] = img;
@@ -1726,11 +1907,57 @@ document.addEventListener('DOMContentLoaded', () => {
         diag.style.boxShadow = '0 4px 10px rgba(0,0,0,0.2)';
         document.body.appendChild(diag);
       }
-      diag.innerHTML = `<strong>updateCharts Error:</strong><br>${err.message}<br><pre style="margin:4px 0 0 0;font-size:9px;">${err.stack}</pre>`;
+      diag.innerHTML = `<strong>updateCharts Error:</strong><br>${escapeHtml(err.message)}<br><pre style="margin:4px 0 0 0;font-size:9px;">${escapeHtml(err.stack || '')}</pre>`;
     }
   }
 
 
+
+  // Build O(1) lookup index for studentIcons
+  function rebuildIconIndex() {
+    const exactCleanMap = new Map();
+    const noFileVerMap = new Map();
+    const baseNameMap = new Map();
+    const filenameMap = new Map();
+
+    for (const key in studentIcons) {
+      if (!Object.prototype.hasOwnProperty.call(studentIcons, key)) continue;
+      const url = studentIcons[key];
+      if (!url) continue;
+
+      const cleanKey = key.replace(/\s+/g, '').replace(/（/g, '(').replace(/）/g, ')').toLowerCase();
+      if (!exactCleanMap.has(cleanKey)) {
+        exactCleanMap.set(cleanKey, url);
+      }
+
+      const cleanKeyNoFileVer = cleanKey.replace(/_v\d+/gi, '');
+      if (!noFileVerMap.has(cleanKeyNoFileVer)) {
+        noFileVerMap.set(cleanKeyNoFileVer, url);
+      }
+
+      const cleanKeyNoBraces = cleanKey.replace(/\(.*\)/g, '');
+      if (!baseNameMap.has(cleanKeyNoBraces)) {
+        baseNameMap.set(cleanKeyNoBraces, url);
+      }
+
+      try {
+        const decodedUrl = decodeURIComponent(url);
+        const dotIdx = decodedUrl.lastIndexOf('.');
+        const slashIdx = decodedUrl.lastIndexOf('/');
+        if (dotIdx > slashIdx) {
+          const filename = decodedUrl.substring(slashIdx + 1, dotIdx);
+          const cleanFilename = filename.replace(/_v\d+/gi, '').replace(/\s+/g, '').toLowerCase();
+          if (cleanFilename && !filenameMap.has(cleanFilename)) {
+            filenameMap.set(cleanFilename, url);
+          }
+        }
+      } catch (e) {
+        // Skip malformed URL components
+      }
+    }
+
+    iconIndex = { exactCleanMap, noFileVerMap, baseNameMap, filenameMap };
+  }
 
   // Load Icons from LocalStorage, with auto-fetch fallback from data/student_icons.json
   function loadIcons() {
@@ -1740,6 +1967,7 @@ document.addEventListener('DOMContentLoaded', () => {
       console.error('Error loading icons from storage', e);
       studentIcons = {};
     }
+    rebuildIconIndex();
 
     // Background sync from local data/student_icons.json if available
     fetch('./data/student_icons.json')
@@ -1747,7 +1975,8 @@ document.addEventListener('DOMContentLoaded', () => {
       .then(data => {
         if (data && typeof data === 'object') {
           studentIcons = { ...data, ...studentIcons };
-          localStorage.setItem('schale_student_icons', JSON.stringify(studentIcons));
+          rebuildIconIndex();
+          safeStorageSet('schale_student_icons', JSON.stringify(studentIcons));
           if (gachaData.length > 0) {
             aggregateAndDisplay();
           }
@@ -1778,8 +2007,16 @@ document.addEventListener('DOMContentLoaded', () => {
   // Initialize Icon Fetch button & Crawl Popups
   function initIconFetchListener() {
     const fetchBtn = document.getElementById('toggleIconImportBtn');
+    const manualBtn = document.getElementById('toggleManualIconPanelBtn');
     const panel = document.getElementById('iconImportPanel');
     const pasteTarget = document.getElementById('iconPasteTarget');
+
+    if (manualBtn && panel) {
+      manualBtn.addEventListener('click', () => {
+        panel.classList.toggle('active');
+        manualBtn.classList.toggle('active', panel.classList.contains('active'));
+      });
+    }
 
     if (fetchBtn) {
       fetchBtn.addEventListener('click', () => {
@@ -1810,8 +2047,9 @@ document.addEventListener('DOMContentLoaded', () => {
           const count = Object.keys(newIcons).length;
           if (count > 0) {
             studentIcons = { ...studentIcons, ...newIcons };
-            localStorage.setItem('schale_student_icons', JSON.stringify(studentIcons));
-            localStorage.setItem('gacha_last_icon_crawl', Date.now());
+            rebuildIconIndex();
+            safeStorageSet('schale_student_icons', JSON.stringify(studentIcons));
+            safeStorageSet('gacha_last_icon_crawl', Date.now());
             
             const statusDiv = document.getElementById('iconImportStatus');
             if (statusDiv) {
@@ -1872,8 +2110,9 @@ document.addEventListener('DOMContentLoaded', () => {
       const count = Object.keys(crawledIcons).length;
       if (count > 0) {
         studentIcons = { ...studentIcons, ...crawledIcons };
-        localStorage.setItem('schale_student_icons', JSON.stringify(studentIcons));
-        localStorage.setItem('gacha_last_icon_crawl', Date.now());
+        rebuildIconIndex();
+        safeStorageSet('schale_student_icons', JSON.stringify(studentIcons));
+        safeStorageSet('gacha_last_icon_crawl', Date.now());
         aggregateAndDisplay();
 
         if (fetchBtn) {
@@ -1892,8 +2131,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const data = await res.json();
         const count = Object.keys(data).length;
         studentIcons = { ...studentIcons, ...data };
-        localStorage.setItem('schale_student_icons', JSON.stringify(studentIcons));
-        localStorage.setItem('gacha_last_icon_crawl', Date.now());
+        rebuildIconIndex();
+        safeStorageSet('schale_student_icons', JSON.stringify(studentIcons));
+        safeStorageSet('gacha_last_icon_crawl', Date.now());
         aggregateAndDisplay();
 
         if (fetchBtn) {
@@ -2002,46 +2242,31 @@ document.addEventListener('DOMContentLoaded', () => {
       }
 
       const csvExportUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv${gid ? `&gid=${gid}` : ''}`;
+      const gvizUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv${gid ? `&gid=${gid}` : ''}`;
+      const fetchTargets = [
+        csvExportUrl,
+        gvizUrl,
+        `https://api.allorigins.win/raw?url=${encodeURIComponent(csvExportUrl)}`,
+        `https://api.allorigins.win/raw?url=${encodeURIComponent(gvizUrl)}`
+      ];
+
       let csvContent = '';
       let fetchSuccess = false;
 
-      // 1. Direct fetch
-      try {
-        const res = await fetch(csvExportUrl);
-        if (res.ok) {
-          csvContent = await res.text();
-          fetchSuccess = true;
-        }
-      } catch (e) {
-        // Direct fetch failed (CORS)
-      }
-
-      // 2. Fallback: CORS proxy
-      if (!fetchSuccess) {
+      for (const targetUrl of fetchTargets) {
         try {
-          const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(csvExportUrl)}`;
-          const res = await fetch(proxyUrl);
+          const res = await fetch(targetUrl);
           if (res.ok) {
-            csvContent = await res.text();
-            fetchSuccess = true;
+            const text = await res.text();
+            // Reject HTML login/error pages returned with 200 OK
+            if (text && !/^\s*<!doctype|^\s*<html/i.test(text)) {
+              csvContent = text;
+              fetchSuccess = true;
+              break;
+            }
           }
         } catch (e) {
-          console.error('Proxy fetch for spreadsheet failed', e);
-        }
-      }
-
-      // 3. Fallback: gviz/tq export
-      if (!fetchSuccess) {
-        try {
-          const gvizUrl = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv${gid ? `&gid=${gid}` : ''}`;
-          const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(gvizUrl)}`;
-          const res = await fetch(proxyUrl);
-          if (res.ok) {
-            csvContent = await res.text();
-            fetchSuccess = true;
-          }
-        } catch (e) {
-          console.error('Gviz fetch failed', e);
+          // Try next endpoint/fallback
         }
       }
 
@@ -2050,9 +2275,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (parsedRows && parsedRows.length > 0) {
           // Process and store
           processRawRows(parsedRows);
-          localStorage.setItem('schale_gacha_data', JSON.stringify(parsedRows));
-          localStorage.setItem('gacha_spreadsheet_url', url);
-          localStorage.setItem('gacha_last_sync_time', Date.now());
+          safeStorageSet('schale_gacha_data', JSON.stringify(parsedRows));
+          safeStorageSet('gacha_spreadsheet_url', url);
+          safeStorageSet('gacha_last_sync_time', Date.now());
 
           // Update UI
           badge.textContent = '連携中 (最新)';
@@ -2168,7 +2393,7 @@ document.addEventListener('DOMContentLoaded', () => {
         document.body.removeChild(a);
         URL.revokeObjectURL(a.href);
 
-        showStatus(`✅ バックアップファイル <code>${fileName}</code> を保存しました！`);
+        showStatus(`✅ バックアップファイル <code>${escapeHtml(fileName)}</code> を保存しました！`);
       });
     }
 
@@ -2196,24 +2421,25 @@ document.addEventListener('DOMContentLoaded', () => {
 
             // Restore gacha data
             if (Array.isArray(data.gachaData)) {
-              localStorage.setItem('schale_gacha_data', JSON.stringify(data.gachaData));
+              safeStorageSet('schale_gacha_data', JSON.stringify(data.gachaData));
               processRawRows(data.gachaData);
             }
 
             // Restore icons
             if (data.studentIcons && typeof data.studentIcons === 'object') {
               studentIcons = { ...studentIcons, ...data.studentIcons };
-              localStorage.setItem('schale_student_icons', JSON.stringify(studentIcons));
+              rebuildIconIndex();
+              safeStorageSet('schale_student_icons', JSON.stringify(studentIcons));
             }
 
             // Restore URL & timestamps
             if (data.spreadsheetUrl) {
-              localStorage.setItem('gacha_spreadsheet_url', data.spreadsheetUrl);
+              safeStorageSet('gacha_spreadsheet_url', data.spreadsheetUrl);
               const urlInput = document.getElementById('spreadsheetUrlInput');
               if (urlInput) urlInput.value = data.spreadsheetUrl;
             }
-            if (data.lastIconCrawl) localStorage.setItem('gacha_last_icon_crawl', data.lastIconCrawl);
-            if (data.lastSyncTime) localStorage.setItem('gacha_last_sync_time', data.lastSyncTime);
+            if (data.lastIconCrawl) safeStorageSet('gacha_last_icon_crawl', data.lastIconCrawl);
+            if (data.lastSyncTime) safeStorageSet('gacha_last_sync_time', data.lastSyncTime);
 
             showStatus(`✅ 復元完了: バックアップデータを正常にインポートしました！`);
             aggregateAndDisplay();
@@ -2300,16 +2526,15 @@ document.addEventListener('DOMContentLoaded', () => {
     if (testBtn) {
       testBtn.addEventListener('click', () => {
         if (window.confirm('サンプルデータを読み込んでダッシュボードを表示しますか？')) {
-          const parsed = sampleRows.map((vals, i) => {
+          const parsed = sampleRows.map((vals) => {
             const bgs = Array(vals.length).fill('');
             // Simulate colors for sample preview
             if (vals[7] === 'イブキ（水着）') bgs[7] = 'pickup';
             if (vals[8] === 'レンゲ') bgs[8] = 'new';
-            if (vals[7] === 'ユカリ（水着）') bgs[7] = 'rate50';
             return { values: vals, backgrounds: bgs };
           });
           processRawRows(parsed);
-          localStorage.setItem('schale_gacha_data', JSON.stringify(parsed));
+          safeStorageSet('schale_gacha_data', JSON.stringify(parsed));
           document.querySelector('[data-tab="dashboard"]').click();
         }
       });
@@ -2380,84 +2605,41 @@ document.addEventListener('DOMContentLoaded', () => {
     return iconMap;
   }
 
-  // Lookup student icon with prefix matching (前方一致) and clean name fallbacks
+  // Lookup student icon via prebuilt O(1) Maps with clean name and base-character fallbacks
   function getStudentIcon(name) {
     if (!name) return '';
-    
-    // 1. Exact match (e.g., "メグ" === "メグ", "ヒマリ（臨戦）" === "ヒマリ（臨戦）")
+
+    // 1. Exact match
     if (studentIcons[name]) return studentIcons[name];
-    
-    // Clean name for fuzzy match (normalize full-width parentheses to half-width, remove spaces)
-    // We do NOT strip parentheses contents (like "水着" or "臨戦") to maintain version distinction!
+
     const cleanName = name.replace(/\s+/g, '').replace(/（/g, '(').replace(/）/g, ')').toLowerCase();
-    
+
     // 2. Exact match of cleaned names
-    for (let key in studentIcons) {
-      const cleanKey = key.replace(/\s+/g, '').replace(/（/g, '(').replace(/）/g, ')').toLowerCase();
-      if (cleanName === cleanKey) return studentIcons[key];
-    }
-    
-    // 3. Fallback matching for file versions (e.g., "タカネ" matching Wiki key "タカネ_V2")
-    // Also strip file version suffixes from cleanKey and cleanName
-    const cleanNameNoFileVer = cleanName.replace(/_v\d+/gi, '').replace(/_V\d+/gi, '');
-    for (let key in studentIcons) {
-      const cleanKeyNoFileVer = key.replace(/\s+/g, '').replace(/（/g, '(').replace(/）/g, ')').replace(/_v\d+/gi, '').replace(/_V\d+/gi, '').toLowerCase();
-      if (cleanNameNoFileVer === cleanKeyNoFileVer) return studentIcons[key];
+    if (iconIndex.exactCleanMap.has(cleanName)) {
+      return iconIndex.exactCleanMap.get(cleanName);
     }
 
-    // 4. One-way versioned fallback: versioned character falls back to base character icon 
-    // (e.g. Sheet name "ヒマリ(臨戦)" -> matches Wiki key "ヒマリ" if "ヒマリ(臨戦)" is missing)
-    // We do NOT allow base character to match versioned character (e.g. "メグ" does NOT match "メグ(水着)")!
-    // Strip parentheses contents to check if sheet name starts with wiki name
-    const cleanNameNoBraces = cleanName.replace(/\(.*\)/g, '');
-    for (let key in studentIcons) {
-      const cleanKeyNoBraces = key.replace(/\s+/g, '').replace(/（/g, '(').replace(/）/g, ')').replace(/\(.*\)/g, '').toLowerCase();
-      // If versioned name starts with base name, map it as a fallback
-      if (cleanName.includes('(') && cleanNameNoBraces === cleanKeyNoBraces) {
-        return studentIcons[key];
-      }
+    // 3. Fallback matching for file versions (e.g. "タカネ" -> "タカネ_V2")
+    const cleanNameNoFileVer = cleanName.replace(/_v\d+/gi, '');
+    if (iconIndex.noFileVerMap.has(cleanNameNoFileVer)) {
+      return iconIndex.noFileVerMap.get(cleanNameNoFileVer);
     }
 
-    // 5. Try matching filenames in URLs (e.g. "https://.../タカネ_V2.png" contains "タカネ")
-    for (let key in studentIcons) {
-      const url = studentIcons[key];
-      try {
-        const decodedUrl = decodeURIComponent(url);
-        const filename = decodedUrl.substring(decodedUrl.lastIndexOf('/') + 1, decodedUrl.lastIndexOf('.'));
-        const cleanFilename = filename.replace(/_v\d+/i, '').replace(/_V\d+/i, '').replace(/\s+/g, '').toLowerCase();
-        
-        // Remove braces contents from cleanName for fallback mapping if URL is base character
-        const cleanNameNoBraces = cleanName.replace(/\(.*\)/g, '');
-        if (cleanFilename === cleanName || (cleanName.includes('(') && cleanFilename === cleanNameNoBraces)) {
-          return url;
-        }
-      } catch (e) {
-        // Skip malformed URL components
-      }
+    // 4. One-way versioned fallback: versioned character falls back to base character icon
+    const hasBraces = cleanName.includes('(');
+    const cleanNameNoBraces = hasBraces ? cleanName.replace(/\(.*\)/g, '') : cleanName;
+    if (hasBraces && iconIndex.baseNameMap.has(cleanNameNoBraces)) {
+      return iconIndex.baseNameMap.get(cleanNameNoBraces);
     }
-    
+
+    // 5. Filename lookup fallback
+    if (iconIndex.filenameMap.has(cleanName)) {
+      return iconIndex.filenameMap.get(cleanName);
+    }
+    if (hasBraces && iconIndex.filenameMap.has(cleanNameNoBraces)) {
+      return iconIndex.filenameMap.get(cleanNameNoBraces);
+    }
+
     return '';
   }
 });
-
-// Copy button functionality helper
-window.copyCode = function(elementId) {
-  const codeEl = document.getElementById(elementId);
-  if (!codeEl) return;
-  
-  const text = codeEl.textContent;
-  navigator.clipboard.writeText(text).then(() => {
-    const btn = event.target;
-    const oldText = btn.textContent;
-    btn.textContent = 'コピー完了！';
-    btn.style.borderColor = 'var(--success)';
-    btn.style.color = 'var(--success)';
-    setTimeout(() => {
-      btn.textContent = oldText;
-      btn.style.borderColor = '';
-      btn.style.color = '';
-    }, 2000);
-  }).catch(err => {
-    alert('コピーに失敗しました。手動で選択してコピーしてください。');
-  });
-};

@@ -11,7 +11,7 @@
 | **アプリ名** | Gacha Tabulation |
 | **最新バージョン** | `v1.0.2` |
 | **GitHub リポジトリ** | `https://github.com/roundabout-oxygen/ba_gacha_tabulation` |
-| **ローカル作業ディレクトリ** | `C:\Users\madok\.gemini\antigravity\scratch\blue_archive_gacha_analyzer` |
+| **ローカル作業ディレクトリ** | `<ローカル作業ディレクトリ>` |
 | **主要技術スタック** | HTML5, CSS3, JavaScript (Vanilla ES6+), Chart.js (CDN), PWA (Service Worker), Node.js, GitHub Actions |
 | **目的・コンセプト** | 『ブルーアーカイブ』のガチャ履歴集計・統計可視化システム。Googleスプレッドシートとの自動巡回同期、生徒図鑑、PWAによるオフライン動作を備え、個人のガチャデータを外部サーバーに一切送信・保存しない完全クライアントサイド動作。 |
 

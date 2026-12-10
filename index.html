@@ -13,7 +13,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="GachaTab">
   <!-- Chart.js CDN -->
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
 </head>
 <body>
 
@@ -24,7 +24,7 @@
         <div class="logo-icon">G</div>
         <div class="title-group">
           <h1>Gacha Tabulation</h1>
-          <p>シャーレ ガチャ履歴統計集計システム <span class="version-badge">v1.0.2</span></p>
+          <p>シャーレ ガチャ履歴統計集計システム <span class="version-badge">v1.0.3</span></p>
         </div>
       </div>
       <div id="headerSyncStatus" class="header-sync-status" style="display: none;">
@@ -164,15 +164,15 @@
           <table class="gacha-table" id="gachaHistoryTable">
             <thead>
               <tr>
-                <th data-sort="cumulative">累計連数</th>
-                <th data-sort="date">日付</th>
-                <th data-sort="pulls">引数</th>
-                <th data-sort="threeStar">☆3数</th>
-                <th data-sort="pickup">PU数</th>
-                <th data-sort="new">新規数</th>
-                <th data-sort="owned">被り数</th>
+                <th class="sortable" data-sort="cumulativePulls">累計連数<span class="sort-icon"></span></th>
+                <th class="sortable sort-desc" data-sort="date">日付<span class="sort-icon"></span></th>
+                <th class="sortable" data-sort="pullsCount">引数<span class="sort-icon"></span></th>
+                <th class="sortable" data-sort="threeStarCount">☆3数<span class="sort-icon"></span></th>
+                <th class="sortable" data-sort="pickupCount">PU数<span class="sort-icon"></span></th>
+                <th class="sortable" data-sort="newCount">新規数<span class="sort-icon"></span></th>
+                <th class="sortable" data-sort="ownedCount">被り数<span class="sort-icon"></span></th>
                 <th>排出された☆3生徒名</th>
-                <th data-sort="rate">適用確率</th>
+                <th class="sortable" data-sort="baseRate">適用確率<span class="sort-icon"></span></th>
                 <th>備考</th>
               </tr>
             </thead>
@@ -211,6 +211,7 @@
               <button class="filter-btn" data-dir-filter="rate50">50%のみ</button>
               <button class="filter-btn" data-dir-filter="rate100">100%交換</button>
               <button class="filter-btn" id="toggleIconImportBtn" style="border-color: var(--primary); color: var(--primary); font-weight: 600;">🔄 アイコン取得</button>
+              <button class="filter-btn" id="toggleManualIconPanelBtn">📋 手動登録</button>
             </div>
           </div>
         </div>
@@ -220,7 +221,7 @@
           <h3 style="font-size: 14px; font-weight: 600; margin-bottom: 8px; color: var(--text-main);">手動でのアイコン表貼り付け登録 (予備)</h3>
           <p style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px; line-height: 1.5;">
             ※通常は「🔄 アイコン取得」ボタンを押せば自動で最新アイコンを取得できます。<br>
-            手動で登録したい場合は、Wikiの <a href="https://bluearchive.wikiru.jp/?%E3%82%AD%E3%83%A3%E3%83%A9%E3%82%AF%E3%82%BF%E3%83%BC%E4%B8%80%E8%A6%A7" target="_blank" style="color: var(--primary); text-decoration: underline;">キャラクター一覧 🌐</a> や <a href="https://bluearchive.wikiru.jp/?テーブル/キャラアイコン" target="_blank" style="color: var(--primary); text-decoration: underline;">テーブル/キャラアイコン 🌐</a> の表全体をコピーして下に貼り付けてください。
+            手動で登録したい場合は、Wikiの <a href="https://bluearchive.wikiru.jp/?%E3%82%AD%E3%83%A3%E3%83%A9%E3%82%AF%E3%82%BF%E3%83%BC%E4%B8%80%E8%A6%A7" target="_blank" rel="noopener noreferrer" style="color: var(--primary); text-decoration: underline;">キャラクター一覧 🌐</a> や <a href="https://bluearchive.wikiru.jp/?テーブル/キャラアイコン" target="_blank" rel="noopener noreferrer" style="color: var(--primary); text-decoration: underline;">テーブル/キャラアイコン 🌐</a> の表全体をコピーして下に貼り付けてください。
           </p>
           <div class="paste-container" id="iconPasteContainer" style="padding: 16px; border-style: dotted; margin-bottom: 10px;">
             <div class="paste-title" style="font-size: 13px;">ここにWikiのアイコン表を貼り付け (Ctrl + V)</div>
@@ -252,7 +253,8 @@
         </div>
         <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 14px; line-height: 1.6;">
           Googleスプレッドシートの閲覧URLを登録すると、<b>アプリ起動時に自動で最新データを巡回・反映</b>します。<br>
-          <span style="color: var(--primary); font-weight: 600;">🔒 プライバシー保護:</span> 個人のガチャ結果は外部サーバー等に一切送信・保存されず、お使いの端末ブラウザ（localStorage）内だけで安全に管理されます。
+          <span style="color: var(--primary); font-weight: 600;">🔒 プライバシー保護:</span> 個人のガチャ結果は外部サーバー等に一切保存されず、お使いの端末ブラウザ（localStorage）内だけで安全に管理されます。<br>
+          <span style="font-size: 11px;">※直接取得がブラウザのCORS制限で失敗した場合のみ、公開CORSプロキシ（allorigins.win）を経由してシートCSVを取得します。</span>
         </p>
 
         <div class="url-input-container">
@@ -362,7 +364,7 @@
         </div>
 
         <details style="font-size: 12px; color: var(--text-muted); line-height: 1.6; background: rgba(0,0,0,0.15); padding: 12px; border-radius: 6px;">
-          <summary style="cursor: pointer; font-weight: 600; color: var(--text);">📖 スプレッドシート各列の入力ルール詳細</summary>
+          <summary style="cursor: pointer; font-weight: 600; color: var(--text-main);">📖 スプレッドシート各列の入力ルール詳細</summary>
           <ul style="padding-left: 20px; margin-top: 8px;">
             <li><b>A列 (累計):</b> これまでに引いた累計連数（10, 20, 30...）</li>
             <li><b>B列 (日付):</b> ガチャを引いた日（8/5, 2026/08/05 など）</li>
@@ -400,7 +402,7 @@
 
     <!-- App Footer -->
     <footer class="app-footer">
-      <div>Gacha Tabulation <span class="version-badge">v1.0.2</span> | Blue Archive Statistics Analyzer</div>
+      <div>Gacha Tabulation <span class="version-badge">v1.0.3</span> | Blue Archive Statistics Analyzer</div>
       <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">Blue Archive Gacha Analytics | Fully Client-side & Privacy-Protected</div>
     </footer>
   </div>

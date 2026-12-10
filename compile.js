@@ -5,7 +5,7 @@ const dir = __dirname;
 const indexHtmlPath = path.join(dir, 'index.html');
 const styleCssPath = path.join(dir, 'style.css');
 const appJsPath = path.join(dir, 'app.js');
-const outputPath = path.join(dir, 'Index.html'); // Capitalized for GAS standard
+const outputPath = path.join(dir, 'gas_sidebar.html'); // Output filename matching GAS build
 
 try {
   let indexHtml = fs.readFileSync(indexHtmlPath, 'utf8');

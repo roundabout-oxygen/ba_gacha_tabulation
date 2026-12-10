@@ -12,7 +12,7 @@ const path = require('path');
 const TARGET_URL = 'https://bluearchive.wikiru.jp/?%E3%82%AD%E3%83%A3%E3%83%A9%E3%82%AF%E3%82%BF%E3%83%BC%E4%B8%80%E8%A6%A7';
 const OUTPUT_FILE = path.join(__dirname, '..', 'data', 'student_icons.json');
 
-function fetchHTML(url) {
+function fetchHTML(url, maxRedirects = 5) {
   return new Promise((resolve, reject) => {
     https.get(url, {
       headers: {
@@ -21,13 +21,16 @@ function fetchHTML(url) {
         'Accept-Language': 'ja,en-US;q=0.9,en;q=0.8'
       }
     }, (res) => {
-      // リダイレクト対応
+      // リダイレクト対応（無限ループ防止）
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        if (maxRedirects <= 0) {
+          return reject(new Error('Too many redirects'));
+        }
         let redirectUrl = res.headers.location;
         if (!redirectUrl.startsWith('http')) {
           redirectUrl = 'https://bluearchive.wikiru.jp' + redirectUrl;
         }
-        return resolve(fetchHTML(redirectUrl));
+        return resolve(fetchHTML(redirectUrl, maxRedirects - 1));
       }
 
       if (res.statusCode !== 200) {

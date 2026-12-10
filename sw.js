@@ -1,9 +1,9 @@
 /**
- * Gacha Tabulation (v1.0.2) - Service Worker
+ * Gacha Tabulation (v1.0.3) - Service Worker
  * Provides offline caching, network-first fallback, and PWA capabilities.
  */
 
-const CACHE_NAME = 'gacha-tabulation-v1.0.2';
+const CACHE_NAME = 'gacha-tabulation-v1.0.3';
 
 const PRECACHE_ASSETS = [
   './',
@@ -13,7 +13,7 @@ const PRECACHE_ASSETS = [
   './manifest.json',
   './icon.svg',
   './data/student_icons.json',
-  'https://cdn.jsdelivr.net/npm/chart.js'
+  'https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js'
 ];
 
 // Install event: cache core assets
@@ -41,20 +41,27 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Fetch event: Network-first for dynamic APIs/sheets, Stale-while-revalidate for static assets
+// Fetch event: Network-only for live spreadsheets/proxies, Network-first for Wiki, Stale-while-revalidate for static assets
 self.addEventListener('fetch', (event) => {
-  const url = new URL(event.request.url);
+  if (event.request.method !== 'GET') return;
 
-  // If request is external API, Sheets export, or CORS proxy -> Network First
+  const url = new URL(event.request.url);
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
+
+  // Live spreadsheet CSV & CORS proxy requests should never be served from stale cache
   if (
     url.hostname.includes('docs.google.com') ||
-    url.hostname.includes('allorigins.win') ||
-    url.hostname.includes('wikiru.jp')
+    url.hostname.includes('allorigins.win')
   ) {
+    event.respondWith(fetch(event.request));
+    return;
+  }
+
+  // Wiki assets: Network First with cache fallback
+  if (url.hostname.includes('wikiru.jp')) {
     event.respondWith(
       fetch(event.request)
         .then((response) => {
-          // If response is valid, optionally cache a copy
           if (response && response.status === 200) {
             const responseClone = response.clone();
             caches.open(CACHE_NAME).then((cache) => {
