@@ -3,7 +3,7 @@
  * Blue Archive Gacha Analytics System
  */
 
-const APP_VERSION = 'v1.0.3';
+const APP_VERSION = 'v1.0.4';
 
 // Security & Storage Helpers
 function escapeHtml(str) {
@@ -662,30 +662,14 @@ document.addEventListener('DOMContentLoaded', () => {
         normal3Star += row.threeStarCount;
       }
 
-      // 100-pull guarantee system processing (triggers on explicit info OR if baseRate is 50%)
-      if (row.guaranteeInfo !== '' || row.baseRate === 50) {
+      // 100-pull guarantee system processing (strictly target 50% rate rows only)
+      if (row.baseRate === 50) {
         guaranteeTriggers++;
-        
-        let isWin = false;
-        let isLoss = false;
-        
-        if (row.guaranteeInfo !== '') {
-          isWin = /○|1|成功|勝|win|pickup/i.test(row.guaranteeInfo);
-          isLoss = /×|0|失敗|敗|loss|spook|被り/i.test(row.guaranteeInfo);
-        }
-        
-        if (isWin) {
+        const hasColorPickup = row.studentBgs && row.studentBgs.some(bg => bg === 'pickup');
+        if (row.pickupCount > 0 || hasColorPickup) {
           guaranteeWins++;
-        } else if (isLoss) {
-          guaranteeLosses++;
         } else {
-          // Fallback if guaranteeInfo is empty: win if pickupCount > 0 or yellow highlight, else loss
-          const hasColorPickup = row.studentBgs && row.studentBgs.some(bg => bg === 'pickup');
-          if (row.pickupCount > 0 || hasColorPickup) {
-            guaranteeWins++;
-          } else {
-            guaranteeLosses++;
-          }
+          guaranteeLosses++;
         }
       }
 
@@ -915,7 +899,12 @@ document.addEventListener('DOMContentLoaded', () => {
       filteredData = filteredData.filter(row => {
         const matchName = row.studentNames && row.studentNames.some(n => n.toLowerCase().includes(q));
         const matchDate = row.date && String(row.date).toLowerCase().includes(q);
-        const matchRemark = row.guaranteeInfo && String(row.guaranteeInfo).toLowerCase().includes(q);
+        const remarkText = row.baseRate === 50
+          ? ((row.pickupCount > 0 || (row.studentBgs && row.studentBgs.some(bg => bg === 'pickup'))) ? '成功' : 'すり抜け')
+          : row.baseRate === 100
+            ? '天井交換'
+            : '';
+        const matchRemark = remarkText && remarkText.toLowerCase().includes(q);
         const matchPulls = String(row.cumulativePulls).includes(q) || `${row.baseRate}%`.includes(q);
         return matchName || matchDate || matchRemark || matchPulls;
       });
@@ -975,13 +964,12 @@ document.addEventListener('DOMContentLoaded', () => {
       });
 
       let guaranteeBadge = '-';
-      if (row.guaranteeInfo !== '') {
-        const isWin = /○|1|成功|勝|win|pickup/i.test(row.guaranteeInfo);
-        guaranteeBadge = `<span class="badge ${isWin ? 'success' : 'danger'}">${escapeHtml(row.guaranteeInfo)}</span>`;
-      } else if (row.baseRate === 50) {
+      if (row.baseRate === 50) {
         const hasColorPickup = row.studentBgs && row.studentBgs.some(bg => bg === 'pickup');
         const isWin = row.pickupCount > 0 || hasColorPickup;
         guaranteeBadge = `<span class="badge ${isWin ? 'success' : 'danger'}">${isWin ? '成功' : 'すり抜け'}</span>`;
+      } else if (row.baseRate === 100) {
+        guaranteeBadge = `<span class="badge" style="background: rgba(17, 24, 39, 0.12); color: #111827; border: 1px solid rgba(17, 24, 39, 0.3);">天井交換</span>`;
       }
 
       html += `
