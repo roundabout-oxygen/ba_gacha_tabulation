@@ -24,7 +24,7 @@
         <div class="logo-icon">G</div>
         <div class="title-group">
           <h1>Gacha Tabulation</h1>
-          <p>シャーレ ガチャ履歴統計集計システム <span class="version-badge">v1.0.4</span></p>
+          <p>シャーレ ガチャ履歴統計集計システム <span class="version-badge">v1.0.5</span></p>
         </div>
       </div>
       <div id="headerSyncStatus" class="header-sync-status" style="display: none;">
@@ -49,8 +49,9 @@
         <div class="card">
           <div class="card-title">総ガチャ回数 / 消費青輝石</div>
           <div class="card-value" id="statTotalPulls">0 <span class="unit">連</span></div>
-          <div class="card-subtext">
-            <span>消費: </span><span id="statTotalPyroxene" style="color: var(--primary); font-weight: 600;">0</span><span> 石</span>
+          <div class="card-subtext" style="flex-direction: column; align-items: flex-start; gap: 2px;">
+            <div><span>消費: </span><span id="statTotalPyroxene" style="color: var(--primary); font-weight: 600;">0</span><span> 石</span></div>
+            <div id="statPyroxeneRefundNote" style="font-size: 11px; color: var(--success); display: none;"></div>
           </div>
         </div>
 
@@ -135,6 +136,12 @@
           </div>
         </div>
       </div>
+
+      <!-- Old vs New Gacha Specification Comparison -->
+      <div class="card" id="versionComparisonCard" style="display: none; margin-top: 20px;">
+        <div class="card-title">旧・新ガチャ仕様別 効率比較 (M列・N列・O列対応)</div>
+        <div class="version-compare-grid" id="versionComparisonGrid"></div>
+      </div>
     </div>
 
     <!-- TAB: Gacha History Table -->
@@ -181,6 +188,12 @@
             </tbody>
           </table>
         </div>
+      </div>
+
+      <!-- Old vs New Gacha Specification Comparison -->
+      <div class="card" id="versionComparisonCard" style="display: none; margin-top: 20px;">
+        <div class="card-title">旧・新ガチャ仕様別 効率比較 (M列・N列・O列対応)</div>
+        <div class="version-compare-grid" id="versionComparisonGrid"></div>
       </div>
     </div>
 
@@ -235,6 +248,12 @@
         <div class="student-directory-grid" id="studentDirectoryContainer">
           <!-- JSで挿入されます -->
         </div>
+      </div>
+
+      <!-- Old vs New Gacha Specification Comparison -->
+      <div class="card" id="versionComparisonCard" style="display: none; margin-top: 20px;">
+        <div class="card-title">旧・新ガチャ仕様別 効率比較 (M列・N列・O列対応)</div>
+        <div class="version-compare-grid" id="versionComparisonGrid"></div>
       </div>
     </div>
 
@@ -375,6 +394,9 @@
             <li><b>G列 (既):</b> すでに所持している被り生徒の人数</li>
             <li><b>H〜K列 (生徒名):</b> 排出された☆3生徒名（1回の10連で最大4名まで入力可）</li>
             <li><b>L列 (pick率):</b> そのガチャの☆3提供割合（通常ガチャは<code>3%</code>、周年フェスは<code>6%</code>、仮天井は<code>50%</code>、200連天井交換は<code>100%</code>）</li>
+            <li><b>M列 (仕様区分 / 任意):</b> <code>旧</code> または <code>新</code> を入力すると旧・新ガチャ仕様別の消費石効率を比較集計します</li>
+            <li><b>N列 (消費石 / 任意):</b> その回の消費石（例: <code>-1200</code> / <code>0</code>）。未入力時は連数×120（100%枠は0）で自動計算します</li>
+            <li><b>O列 (還元石 / 任意):</b> 新ガチャの70・130・150・170連目などで返還される青輝石（例: <code>1200</code>）を入力すると実質消費石から差し引かれます</li>
           </ul>
         </details>
       </div>
@@ -398,11 +420,17 @@
         </p>
         <div id="backupStatusMessage" style="display: none; font-size: 12px; padding: 8px 12px; border-radius: 6px; margin-top: 8px;"></div>
       </div>
+
+      <!-- Old vs New Gacha Specification Comparison -->
+      <div class="card" id="versionComparisonCard" style="display: none; margin-top: 20px;">
+        <div class="card-title">旧・新ガチャ仕様別 効率比較 (M列・N列・O列対応)</div>
+        <div class="version-compare-grid" id="versionComparisonGrid"></div>
+      </div>
     </div>
 
     <!-- App Footer -->
     <footer class="app-footer">
-      <div>Gacha Tabulation <span class="version-badge">v1.0.4</span> | Blue Archive Statistics Analyzer</div>
+      <div>Gacha Tabulation <span class="version-badge">v1.0.5</span> | Blue Archive Statistics Analyzer</div>
       <div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">Blue Archive Gacha Analytics | Fully Client-side & Privacy-Protected</div>
     </footer>
   </div>

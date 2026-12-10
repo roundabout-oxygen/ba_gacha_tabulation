@@ -3,7 +3,7 @@
  * Blue Archive Gacha Analytics System
  */
 
-const APP_VERSION = 'v1.0.4';
+const APP_VERSION = 'v1.0.5';
 
 // Security & Storage Helpers
 function escapeHtml(str) {
@@ -14,6 +14,16 @@ function escapeHtml(str) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function parseNumberCell(val) {
+  if (val === null || val === undefined) return null;
+  const str = String(val)
+    .replace(/[０-９]/g, s => String.fromCharCode(s.charCodeAt(0) - 0xFEE0))
+    .replace(/[,，\s+＋]/g, '')
+    .replace(/−/g, '-');
+  if (str === '' || !/^-?\d+$/.test(str)) return null;
+  return parseInt(str, 10);
 }
 
 function sanitizeUrl(url) {
@@ -555,8 +565,18 @@ document.addEventListener('DOMContentLoaded', () => {
         baseRate = parseFloat(rateStr) || 3.0;
       }
 
-      // Guarantee info: Col 13 (Index 12)
+      // Guarantee info / Gacha version: Col 13 (Index 12)
       const guaranteeInfo = row.values[12] ? String(row.values[12]).trim() : '';
+      const gachaVersion = (guaranteeInfo === '旧' || guaranteeInfo === '新') ? guaranteeInfo : '';
+
+      // Spent pyroxene: Col 14 (Index 13), fallback to 0 on 100% spark else pullsCount * 120
+      const parsedSpent = parseNumberCell(row.values[13]);
+      const hasExplicitSpent = parsedSpent !== null;
+      const spentPyroxene = hasExplicitSpent ? Math.abs(parsedSpent) : (baseRate === 100 ? 0 : pullsCount * 120);
+
+      // Refunded pyroxene: Col 15 (Index 14), e.g. +1200 at 70/130/150/170 pulls in new system
+      const parsedRefund = parseNumberCell(row.values[14]);
+      const refundPyroxene = (parsedRefund !== null && parsedRefund > 0) ? parsedRefund : 0;
 
       return {
         originalIndex: index,
@@ -571,7 +591,11 @@ document.addEventListener('DOMContentLoaded', () => {
         studentNames,
         studentBgs,
         baseRate,
-        guaranteeInfo
+        guaranteeInfo,
+        gachaVersion,
+        spentPyroxene,
+        hasExplicitSpent,
+        refundPyroxene
       };
     });
 
@@ -623,10 +647,17 @@ document.addEventListener('DOMContentLoaded', () => {
   // core statistical aggregator
   function aggregateAndDisplay() {
     let totalPulls = 0;
+    let totalSpentPyroxene = 0;
+    let totalRefundPyroxene = 0;
     let total3Star = 0;
     let totalPickup = 0;
     let totalNew = 0;
     let totalOwned = 0;
+
+    const versionStats = {
+      '旧': { pulls: 0, spent: 0, refund: 0, pickup: 0, rows: 0 },
+      '新': { pulls: 0, spent: 0, refund: 0, pickup: 0, rows: 0 }
+    };
 
     let normalPulls = 0;
     let normal3Star = 0;
@@ -644,14 +675,25 @@ document.addEventListener('DOMContentLoaded', () => {
     const studentDrawCounts = {};
 
     gachaData.forEach(row => {
-      // Exclude 100% spark exchange rows from actual pull counts & pyroxene spend
-      if (row.baseRate !== 100) {
+      const isCountedPull = row.hasExplicitSpent ? row.spentPyroxene > 0 : row.baseRate !== 100;
+      if (isCountedPull) {
         totalPulls += row.pullsCount;
       }
+      totalSpentPyroxene += row.spentPyroxene;
+      totalRefundPyroxene += row.refundPyroxene;
       total3Star += row.threeStarCount;
       totalPickup += row.pickupCount;
       totalNew += row.newCount;
       totalOwned += row.ownedCount;
+
+      if (row.gachaVersion === '旧' || row.gachaVersion === '新') {
+        const vs = versionStats[row.gachaVersion];
+        vs.rows++;
+        if (isCountedPull) vs.pulls += row.pullsCount;
+        vs.spent += row.spentPyroxene;
+        vs.refund += row.refundPyroxene;
+        vs.pickup += row.pickupCount;
+      }
 
       // Group pulls and star-3s by banner rate (3% vs 6%)
       if (row.baseRate === 6) {
@@ -738,8 +780,18 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // 1. Update Metrics Cards
+    const netPyroxene = Math.max(0, totalSpentPyroxene - totalRefundPyroxene);
     document.getElementById('statTotalPulls').innerHTML = `${totalPulls} <span class="unit">連</span>`;
-    document.getElementById('statTotalPyroxene').textContent = (totalPulls * 120).toLocaleString();
+    document.getElementById('statTotalPyroxene').textContent = netPyroxene.toLocaleString();
+    const refundNoteEl = document.getElementById('statPyroxeneRefundNote');
+    if (refundNoteEl) {
+      if (totalRefundPyroxene > 0) {
+        refundNoteEl.textContent = `（消費 ${totalSpentPyroxene.toLocaleString()} / 還元 +${totalRefundPyroxene.toLocaleString()}）`;
+        refundNoteEl.style.display = 'block';
+      } else {
+        refundNoteEl.style.display = 'none';
+      }
+    }
     
     // Overall Rates
     // 3% Normal Rate
@@ -848,6 +900,40 @@ document.addEventListener('DOMContentLoaded', () => {
         : '二項分布確率計算に基づく';
     }
 
+    // 2.5 Old vs New Gacha System Comparison
+    const versionCard = document.getElementById('versionComparisonCard');
+    const versionGrid = document.getElementById('versionComparisonGrid');
+    if (versionCard && versionGrid) {
+      if (versionStats['旧'].rows > 0 || versionStats['新'].rows > 0) {
+        const entries = [
+          { key: '旧', title: '旧ガチャ仕様 (M列: 旧)', badgeClass: 'version-tag-old' },
+          { key: '新', title: '新ガチャ仕様 (M列: 新 / 還元あり)', badgeClass: 'version-tag-new' }
+        ];
+        versionGrid.innerHTML = entries.map(({ key, title, badgeClass }) => {
+          const st = versionStats[key];
+          const net = Math.max(0, st.spent - st.refund);
+          const perPickup = st.pickup > 0 ? Math.round(net / st.pickup) : 0;
+          return `
+            <div class="version-compare-box">
+              <div class="version-compare-header">
+                <span class="version-tag ${badgeClass}">${escapeHtml(title)}</span>
+                <span style="font-size: 12px; color: var(--text-muted);">${st.pulls.toLocaleString()}連</span>
+              </div>
+              <div class="version-compare-metrics">
+                <div><span>実質消費石:</span> <b>${net.toLocaleString()}</b> 石</div>
+                <div><span>総消費 / 還元:</span> ${st.spent.toLocaleString()} / <span style="color: var(--primary); font-weight: 600;">+${st.refund.toLocaleString()}</span></div>
+                <div><span>PU獲得数:</span> <b>${st.pickup}</b> 人</div>
+                <div><span>1PUあたり:</span> <b>${st.pickup > 0 ? `${perPickup.toLocaleString()} 石` : '-'}</b></div>
+              </div>
+            </div>
+          `;
+        }).join('');
+        versionCard.style.display = 'block';
+      } else {
+        versionCard.style.display = 'none';
+      }
+    }
+
     // 3. Render Table
     renderHistoryTable(gachaData);
 
@@ -857,6 +943,33 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // 5. Update Charts
     updateCharts(gachaData, studentSummaryList);
+  }
+
+  function getRowRemarks(row) {
+    const badges = [];
+    if (row.baseRate === 50) {
+      const hasColorPickup = row.studentBgs && row.studentBgs.some(bg => bg === 'pickup');
+      const isWin = row.pickupCount > 0 || hasColorPickup;
+      badges.push({
+        text: isWin ? '成功' : 'すり抜け',
+        cls: isWin ? 'success' : 'danger',
+        style: ''
+      });
+    } else if (row.baseRate === 100) {
+      badges.push({
+        text: row.spentPyroxene > 0 ? '200連確定' : '天井交換',
+        cls: '',
+        style: 'background: rgba(17, 24, 39, 0.12); color: #111827; border: 1px solid rgba(17, 24, 39, 0.3);'
+      });
+    }
+    if (row.refundPyroxene > 0) {
+      badges.push({
+        text: `+${row.refundPyroxene.toLocaleString()}石還元`,
+        cls: 'info',
+        style: ''
+      });
+    }
+    return badges;
   }
 
   // Render History Table rows
@@ -899,12 +1012,7 @@ document.addEventListener('DOMContentLoaded', () => {
       filteredData = filteredData.filter(row => {
         const matchName = row.studentNames && row.studentNames.some(n => n.toLowerCase().includes(q));
         const matchDate = row.date && String(row.date).toLowerCase().includes(q);
-        const remarkText = row.baseRate === 50
-          ? ((row.pickupCount > 0 || (row.studentBgs && row.studentBgs.some(bg => bg === 'pickup'))) ? '成功' : 'すり抜け')
-          : row.baseRate === 100
-            ? '天井交換'
-            : '';
-        const matchRemark = remarkText && remarkText.toLowerCase().includes(q);
+        const matchRemark = getRowRemarks(row).some(b => b.text.toLowerCase().includes(q));
         const matchPulls = String(row.cumulativePulls).includes(q) || `${row.baseRate}%`.includes(q);
         return matchName || matchDate || matchRemark || matchPulls;
       });
@@ -963,14 +1071,10 @@ document.addEventListener('DOMContentLoaded', () => {
         studentsHtml += `<span class="student-tag ${cssClass}">${imgHtml}${safeName}</span>`;
       });
 
-      let guaranteeBadge = '-';
-      if (row.baseRate === 50) {
-        const hasColorPickup = row.studentBgs && row.studentBgs.some(bg => bg === 'pickup');
-        const isWin = row.pickupCount > 0 || hasColorPickup;
-        guaranteeBadge = `<span class="badge ${isWin ? 'success' : 'danger'}">${isWin ? '成功' : 'すり抜け'}</span>`;
-      } else if (row.baseRate === 100) {
-        guaranteeBadge = `<span class="badge" style="background: rgba(17, 24, 39, 0.12); color: #111827; border: 1px solid rgba(17, 24, 39, 0.3);">天井交換</span>`;
-      }
+      const remarks = getRowRemarks(row);
+      const guaranteeBadge = remarks.length > 0
+        ? remarks.map(b => `<span class="badge ${b.cls}"${b.style ? ` style="${b.style}"` : ''}>${escapeHtml(b.text)}</span>`).join(' ')
+        : '-';
 
       html += `
         <tr>
